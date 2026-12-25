@@ -1,0 +1,38 @@
+
+server:
+send_all takes a connected socket fd, data, and its length.
+It calls send in a loop because send may send only some bytes.
+It stops when all bytes are sent or an error happens.
+EINTR means a signal interrupted send, so we retry. 
+
+socket(AF_INET, SOCK_STREAM, 0) creates an IPv4 TCP socket.
+AF_INET means IPv4. SOCK_STREAM means an ordered byte stream. The 0 picks the usual protocol, TCP.
+setsockopt changes a socket option. SOL_SOCKET means the option is at the socket level.
+SO_REUSEADDR lets the server bind to the same address soon after a previous run ends.
+sockaddr_in holds the IPv4 address and port. bind assigns them to the listening socket.
+listen makes the socket wait for connection requests.
+
+accept takes one waiting connection and returns a new connected socket in client_fd.
+This program calls accept only once. Its loop talks to that one client, then the server exits.
+The 1 in listen(listening_fd, 1) is the queue size for waiting connections, not a limit of one client forever.
+To handle many clients, we will need to accept more connections and keep a socket for each one.
+
+recv reads bytes from client_fd into buffer. send_all sends those bytes back.
+send and recv use client_fd, so the OS knows which connection they belong to. We do not pass an address each time.
+The connection works both ways: the server and client can each send and receive.
+The listening socket accepts connections. Each accepted client gets its own connected socket for communication.
+
+client:
+The client's send_all takes a string, so it gets the data and length from that string.
+The server's send_all takes a pointer and a length. Both functions do the same send loop.
+
+receive_exactly is our helper function. It calls the usual recv repeatedly.
+It waits until it has the same number of bytes as the line we sent, because this echo server sends that line back.
+One recv might return only part of the reply. A return value of 0 means the server closed its side.
+
+hints tells getaddrinfo what kind of addresses we want: IPv4 and a stream socket.
+getaddrinfo fills addresses with a list of possible socket addresses. It does not fill or change hints.
+Each item has an address, its length, and details needed to create a socket.
+The client tries each address: create a socket, then connect it to the server.
+The server uses bind and listen to wait for clients. The client uses connect to reach it.
+The OS chooses the client's local address and port automatically.
