@@ -12,22 +12,22 @@ First, `socket(AF_INET, SOCK_STREAM, 0)` creates an IPv4 TCP socket. `setsockopt
 
 Next, a `sockaddr_in` holds the IPv4 address and port. `htons` and `htonl` put the port and address in network byte order. `bind` assigns that address to the socket, and `listen` makes it wait for connections. This is the **listening socket**. The `1` passed to `listen` is for the queue of waiting connections; it is not the total number of clients the server could ever handle.
 
-Then `accept` takes a waiting connection and returns a **connected socket** in `client_fd`. The listening socket can keep accepting connections; `client_fd` is for talking to this particular client. The server calls `recv` to read bytes into a buffer and `send_all` to send those bytes back. `send_all` loops because one `send` may send only part of the buffer. When `recv` returns `0`, the client has closed its sending side.
+Then `accept` takes a waiting connection and returns a **connected socket** in `client_fd`. The listening socket can keep accepting connections; `client_fd` is for talking to this particular client. The server calls `recv` to read bytes into a buffer. It gives those bytes to the frame decoder, gets each complete frame, encodes it again, and sends it back. `send_all` loops because one `send` may send only part of the bytes. When `recv` returns `0`, the client has closed its sending side.
 
 ## The client
 
 The client uses `getaddrinfo` with `127.0.0.1` and port `5555`. Its `hints` ask for IPv4 and a stream socket. `getaddrinfo` returns possible addresses, and the client tries them until `connect` succeeds. The OS chooses a local address and port for the client.
 
-The client reads a line from the keyboard and adds a newline. Its `send_all` loops until the whole line has been sent. Then `receive_exactly` calls `recv` until it has the same number of bytes back and prints them. That works for this echo example because the server sends back exactly what it received. Both sides use their connected socket to send and receive; they do not pass an address to every `send` or `recv`.
+The client reads a line from the keyboard and puts it in a `CHAT` frame. `encode` turns the frame into bytes, and `send_all` sends them. Then `receive_frame` calls `recv` and uses its decoder until one whole reply frame is ready. It prints the reply's payload. Both sides use their connected socket to send and receive; they do not pass an address to every `send` or `recv`.
 
 ## Where we are now
 
 ```text
-keyboard -> client -- text bytes --> server
-screen   <- client <-- same bytes -- server
+keyboard -> client -- CHAT frame --> server
+screen   <- client <-- CHAT frame -- server
 ```
 
-This is an **echo** example, not chat yet. The server calls `accept` only once, so it talks to one client and exits after that client disconnects. Both programs wait for each network operation to finish. They send plain text and do not use the frame code yet.
+This is now a **framed echo** example, not chat yet. The server calls `accept` only once, so it talks to one client and exits after that client disconnects. Both programs wait for each network operation to finish. The client sends `CHAT` frames without joining first; we will add the `JOIN` rule when we build chat behavior.
 
 ## Why we need frames
 
@@ -56,10 +56,10 @@ The first four bytes store the length in **big-endian** order, also called netwo
 
 `include/frame_codec.hpp` declares `encode`. Its code is in `src/common/frame_codec.cpp`. It checks the payload size, calculates the length, writes its four bytes, then adds the type and payload. It returns a list of bytes; it does not call `send` or use a socket. That lets both programs share the same rule later.
 
-`tests/test_frame_codec.cpp` checks that encoding `JOIN` with `alice` produces the bytes shown above. The echo client and server still send plain text and do not call `encode` yet.
+The same files now contain `FrameDecoder`. Its `append` function saves bytes that have arrived. Its `next` function returns one `Frame` when enough bytes are available, or no frame when it must wait for more. We can call `next` again to get another frame from the same chunk. It rejects a length outside 1 to 65536 or an unknown type.
+
+`tests/test_frame_codec.cpp` checks encoding `JOIN` with `alice`, a whole frame, a frame arriving one byte at a time, several frames arriving together, bad headers, and the largest allowed frame. Both the client and server now use the codec.
 
 ## The next step
 
-We will add a **decoder** that keeps received bytes in a buffer. It will wait if a frame is incomplete and produce frames when enough bytes have arrived. We will test it with frames split across several chunks and with several frames in one chunk. After that, we can change both client and server to send and receive frames together.
-
-Once frames work, we can let the server handle several clients, add usernames and chat messages, and pass each message to the other clients. We will take those steps one at a time.
+Next, we can let the server accept several clients and use `poll` to watch their sockets. It will still echo frames at first. After that, we can add usernames, require `JOIN` first, and pass each client's chat messages to the others. We will take those steps one at a time.

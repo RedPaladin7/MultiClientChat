@@ -1,8 +1,13 @@
+#include "frame_codec.hpp"
+
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
+#include <cstdint>
 #include <iostream>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <netdb.h>
 #include <sys/socket.h>
@@ -10,7 +15,7 @@
 
 namespace {
 
-bool send_all(int socket_fd, const std::string& data) {
+bool send_all(int socket_fd, const std::vector<std::uint8_t>& data) {
     std::size_t sent = 0;
 
     while (sent < data.size()) {
@@ -32,15 +37,24 @@ bool send_all(int socket_fd, const std::string& data) {
     return true;
 }
 
-bool receive_exactly(int socket_fd, std::string& reply) {
-    std::size_t received = 0;
+bool receive_frame(int socket_fd, chat::FrameDecoder& decoder,
+                   chat::Frame& reply) {
+    std::uint8_t buffer[4096];
 
-    while (received < reply.size()) {
-        const ssize_t count = recv(
-            socket_fd, &reply[received], reply.size() - received, 0);
+    while (true) {
+        try {
+            if (const auto frame = decoder.next()) {
+                reply = *frame;
+                return true;
+            }
+        } catch (const std::runtime_error& error) {
+            std::cerr << "Protocol error: " << error.what() << '\n';
+            return false;
+        }
 
+        const ssize_t count = recv(socket_fd, buffer, sizeof(buffer), 0);
         if (count > 0) {
-            received += static_cast<std::size_t>(count);
+            decoder.append(buffer, static_cast<std::size_t>(count));
         } else if (count == 0) {
             std::cerr << "Server closed the connection.\n";
             return false;
@@ -100,23 +114,34 @@ int main() {
                  "press Ctrl+D to quit.\n";
 
     std::string line;
+    chat::FrameDecoder decoder;
     int result = 0;
 
     while (std::getline(std::cin, line)) {
-        line.push_back('\n');
+        if (line.size() > chat::kMaxFrameLength - 1) {
+            std::cerr << "Line is too long for one frame.\n";
+            continue;
+        }
 
-        if (!send_all(server_fd, line)) {
+        const auto bytes = chat::encode({chat::MessageType::Chat, line});
+        if (!send_all(server_fd, bytes)) {
             result = 1;
             break;
         }
 
-        std::string reply(line.size(), '\0');
-        if (!receive_exactly(server_fd, reply)) {
+        chat::Frame reply{};
+        if (!receive_frame(server_fd, decoder, reply)) {
             result = 1;
             break;
         }
 
-        std::cout << reply;
+        if (reply.type != chat::MessageType::Chat) {
+            std::cerr << "Expected a CHAT frame from the server.\n";
+            result = 1;
+            break;
+        }
+
+        std::cout << reply.payload << '\n';
     }
 
     close(server_fd);

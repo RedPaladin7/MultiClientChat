@@ -1,13 +1,18 @@
+#include "frame_codec.hpp"
+
+#include <cerrno>
+#include <cstdint>
 #include <iostream>
 #include <arpa/inet.h>
 #include <cstdio>
+#include <stdexcept>
 #include <sys/socket.h>
 #include <unistd.h>
 using namespace std;
 
 namespace {
 
-bool send_all(int socket_fd, const char* data, size_t length){
+bool send_all(int socket_fd, const std::uint8_t* data, size_t length){
     size_t sent = 0;
     while(sent < length){
         const ssize_t count = send(socket_fd, data + sent, length - sent, MSG_NOSIGNAL);
@@ -61,13 +66,26 @@ int main() {
         return 1;
     }
     puts("Client connected....");
-    char buffer[4096];
+    std::uint8_t buffer[4096];
+    chat::FrameDecoder decoder;
     int result = 0;
     while(true){
         const ssize_t count = recv(client_fd, buffer, sizeof(buffer), 0);
         if(count > 0){
-            if(!send_all(client_fd, buffer, static_cast<size_t>(count))){
+            try {
+                decoder.append(buffer, static_cast<size_t>(count));
+                while (const auto frame = decoder.next()) {
+                    const auto reply = chat::encode(*frame);
+                    if (!send_all(client_fd, reply.data(), reply.size())) {
+                        result = 1;
+                        break;
+                    }
+                }
+            } catch (const std::runtime_error& error) {
+                cerr << "Protocol error: " << error.what() << '\n';
                 result = 1;
+            }
+            if (result != 0) {
                 break;
             }
         } else if(count == 0){

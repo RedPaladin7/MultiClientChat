@@ -10,6 +10,8 @@ add_executable(client src/client/main.cpp)
 
 add_library(frame_codec src/common/frame_codec.cpp)
 target_include_directories(frame_codec PUBLIC include)
+target_link_libraries(server PRIVATE frame_codec)
+target_link_libraries(client PRIVATE frame_codec)
 
 enable_testing()
 add_executable(test_frame_codec tests/test_frame_codec.cpp)
